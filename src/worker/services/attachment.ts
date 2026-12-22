@@ -39,6 +39,80 @@ export class AttachmentService {
         this.settings = settings;
     }
 
+    private shouldKeepOffline(item: IDBZoteroItem<AttachmentData>): boolean {
+        const { linkMode, contentType } = item.raw.data;
+        return (
+            this.settings.attachmentDownloadMode === "atSync" &&
+            !item.trashed &&
+            (linkMode === "imported_file" || linkMode === "imported_url") &&
+            (contentType === "application/pdf" ||
+                contentType === "text/html" ||
+                contentType === "application/xhtml+xml")
+        );
+    }
+
+    private isCurrent(
+        item: IDBZoteroItem<AttachmentData>,
+        cached: IDBZoteroFile,
+    ): boolean {
+        const { md5 } = item.raw.data;
+        if (md5) return cached.md5 === md5;
+        return (
+            !this.shouldKeepOffline(item) || cached.itemVersion === item.version
+        );
+    }
+
+    async downloadOfflineAttachments(
+        libraryIDs: number[],
+        signal: AbortSignal,
+        onProgress: (done: number, total: number) => void,
+    ): Promise<{ attachmentsReady?: number; attachmentsFailed?: number }> {
+        if (
+            this.settings.attachmentDownloadMode !== "atSync" ||
+            signal.aborted ||
+            (this.settings.useZoteroStorage &&
+                (await this.parentHost.isDesktopApp()))
+        ) {
+            return {};
+        }
+
+        const attachments = await db.items
+            .where("[libraryID+itemType+trashed]")
+            .anyOf(libraryIDs.map((id) => [id, "attachment", 0]))
+            .toArray();
+        const eligible = attachments.filter(
+            (item): item is IDBZoteroItem<AttachmentData> =>
+                item.itemType === "attachment" && this.shouldKeepOffline(item),
+        );
+        let attachmentsReady = 0;
+        let attachmentsFailed = 0;
+        for (const item of eligible) {
+            if (signal.aborted || !this.shouldKeepOffline(item)) break;
+            onProgress(attachmentsReady + attachmentsFailed, eligible.length);
+            try {
+                await this.getFileBlob(item);
+                if (!this.shouldKeepOffline(item)) break;
+                const cached = await db.files.get([item.libraryID, item.key]);
+                if (!cached?.offline || !this.isCurrent(item, cached)) {
+                    throw new Error(
+                        "Current file was not saved to offline storage",
+                    );
+                }
+                attachmentsReady++;
+            } catch (error) {
+                attachmentsFailed++;
+                this.parentHost.log(
+                    "warn",
+                    `Offline download failed for ${item.libraryID}/${item.key}`,
+                    "AttachmentService",
+                    error,
+                );
+            }
+        }
+        onProgress(attachmentsReady + attachmentsFailed, eligible.length);
+        return { attachmentsReady, attachmentsFailed };
+    }
+
     private static readonly ATTACHMENTS_PREFIX = "attachments:";
 
     /**
@@ -168,14 +242,15 @@ export class AttachmentService {
             },
         );
 
+        const lockKey = `${libraryID}:${itemKey}`;
         // Check Lock
-        if (this.downloadLocks.has(itemKey)) {
+        if (this.downloadLocks.has(lockKey)) {
             this.parentHost.log(
                 "info",
                 `Download already in progress for ${itemKey}, sharing promise.`,
                 "AttachmentService",
             );
-            return this.downloadLocks.get(itemKey)!;
+            return this.downloadLocks.get(lockKey)!;
         }
 
         // Validate Metadata
@@ -211,7 +286,10 @@ export class AttachmentService {
         }
 
         // Check Cache (Fast Path), skip for linked files (read from disk each time)
-        if (this.settings.useCache && linkMode !== "linked_file") {
+        if (
+            (this.settings.useCache || this.shouldKeepOffline(item)) &&
+            linkMode !== "linked_file"
+        ) {
             try {
                 this.parentHost.log(
                     "debug",
@@ -225,8 +303,7 @@ export class AttachmentService {
                 const cached = await db.files.get([libraryID, itemKey]);
                 if (cached) {
                     const serverMd5 = item.raw.data.md5;
-                    // If MD5 matches, or server doesn't provide MD5, consider cache valid
-                    if (!serverMd5 || cached.md5 === serverMd5) {
+                    if (this.isCurrent(item, cached)) {
                         this.parentHost.log(
                             "info",
                             `Cache HIT for ${itemKey}`,
@@ -247,6 +324,12 @@ export class AttachmentService {
                         const result = new Blob([cached.buffer], {
                             type: cached.mimeType,
                         });
+
+                        if (this.shouldKeepOffline(item) && !cached.offline) {
+                            await db.files.update([libraryID, itemKey], {
+                                offline: true,
+                            });
+                        }
 
                         // Fire-and-forget access-time bump — AFTER the bytes are
                         // materialized, keyed by primary key so it can never race
@@ -326,8 +409,11 @@ export class AttachmentService {
             );
         }
 
+        const existingDownload = this.downloadLocks.get(lockKey);
+        if (existingDownload) return existingDownload;
+
         const task = this._downloadTask(item).finally(() => {
-            this.downloadLocks.delete(item.key);
+            this.downloadLocks.delete(lockKey);
             this.parentHost.log(
                 "debug",
                 "Attachment download lock released.",
@@ -336,7 +422,7 @@ export class AttachmentService {
             );
         });
 
-        this.downloadLocks.set(item.key, task);
+        this.downloadLocks.set(lockKey, task);
         this.parentHost.log(
             "debug",
             "Attachment download lock acquired.",
@@ -575,6 +661,8 @@ export class AttachmentService {
                     const msg = `MD5 Mismatch for ${item.key}! Expected: ${serverMd5}, Got: ${calculatedMd5}`;
                     this.parentHost.log("warn", msg, "AttachmentService");
 
+                    finalMd5 = calculatedMd5;
+
                     // Smart Repair Strategy
                     if (
                         linkMode === "imported_file" ||
@@ -585,7 +673,6 @@ export class AttachmentService {
                             "Trusting live download. Auto-updating metadata.",
                             "AttachmentService",
                         );
-                        finalMd5 = calculatedMd5;
                     } else {
                         // WebDAV might be stale. We warn but allow it (don't throw),
                         // because user might still want to read the (slightly old) file.
@@ -610,7 +697,8 @@ export class AttachmentService {
             }
 
             // C. Save to Cache
-            if (this.settings.useCache) {
+            const offline = this.shouldKeepOffline(item);
+            if (this.settings.useCache || offline) {
                 try {
                     this.parentHost.log(
                         "debug",
@@ -630,6 +718,8 @@ export class AttachmentService {
                             item.raw.data.contentType || "application/pdf",
                         fileName: item.raw.data.filename || "file.pdf",
                         md5: finalMd5,
+                        itemVersion: item.version,
+                        offline,
                         lastAccessedAt: new Date().toISOString(),
                         size: buffer.byteLength,
                     };
@@ -646,14 +736,15 @@ export class AttachmentService {
                     );
 
                     // Fire & Forget Pruning
-                    this.pruneCache().catch((e) =>
-                        this.parentHost.log(
-                            "error",
-                            "Background prune failed",
-                            "AttachmentService",
-                            e,
-                        ),
-                    );
+                    if (!offline)
+                        this.pruneCache().catch((e) =>
+                            this.parentHost.log(
+                                "error",
+                                "Background prune failed",
+                                "AttachmentService",
+                                e,
+                            ),
+                        );
                 } catch (e) {
                     this.parentHost.log(
                         "error",
@@ -716,8 +807,7 @@ export class AttachmentService {
         if (sizeBytes === null) {
             // Zotero API exposes the stored file size on the enclosure link.
             const enclosure = item.raw.links?.enclosure as
-                | { length?: number }
-                | undefined;
+                { length?: number } | undefined;
             if (typeof enclosure?.length === "number") {
                 sizeBytes = enclosure.length;
             }
@@ -1074,8 +1164,11 @@ export class AttachmentService {
      * Return the total size in bytes of all cached files.
      */
     async getCacheTotalSizeBytes(): Promise<number> {
-        const allFiles = await db.files.toArray();
-        return allFiles.reduce((acc, file) => acc + (file.size || 0), 0);
+        let total = 0;
+        await db.files.each((file) => {
+            total += file.size || 0;
+        });
+        return total;
     }
 
     /**
@@ -1093,42 +1186,29 @@ export class AttachmentService {
             const limitMB = this.settings.maxCacheSizeMB;
             const limitBytes = limitMB * 1024 * 1024;
 
-            const allFiles = await db.files.toArray();
-            let totalSize = allFiles.reduce(
-                (acc, file) => acc + (file.size || 0),
-                0,
-            );
+            if (limitBytes === 0) return;
 
-            if (totalSize <= limitBytes || limitBytes === 0) return;
-
-            this.parentHost.log(
-                "info",
-                `Cache size (${(totalSize / 1024 / 1024).toFixed(1)}MB) exceeds limit (${limitMB}MB). Pruning...`,
-                "AttachmentService",
-            );
-
-            const sortedFiles = allFiles.sort((a, b) =>
-                (a.lastAccessedAt || "").localeCompare(b.lastAccessedAt || ""),
-            );
-
-            const keysToDelete: [number, string][] = [];
-
-            for (const file of sortedFiles) {
-                if (totalSize <= limitBytes) break;
-                totalSize -= file.size || 0;
-                keysToDelete.push([file.libraryID, file.key]);
-            }
-
-            if (keysToDelete.length > 0) {
-                await db.transaction("rw", db.files, async () => {
-                    await db.files.bulkDelete(keysToDelete);
+            await db.transaction("rw", db.files, async () => {
+                const keepOffline =
+                    this.settings.attachmentDownloadMode === "atSync";
+                const files: { key: [number, string]; size: number }[] = [];
+                let totalSize = 0;
+                await db.files.orderBy("lastAccessedAt").each((file) => {
+                    if (keepOffline && file.offline) return;
+                    const size = file.size || 0;
+                    totalSize += size;
+                    files.push({ key: [file.libraryID, file.key], size });
                 });
-                this.parentHost.log(
-                    "info",
-                    `Pruned ${keysToDelete.length} files.`,
-                    "AttachmentService",
-                );
-            }
+
+                const keysToDelete: [number, string][] = [];
+                for (const file of files) {
+                    if (totalSize <= limitBytes) break;
+                    totalSize -= file.size;
+                    keysToDelete.push(file.key);
+                }
+                if (keysToDelete.length)
+                    await db.files.bulkDelete(keysToDelete);
+            });
         } catch (e) {
             this.parentHost.log(
                 "error",

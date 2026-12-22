@@ -28,6 +28,7 @@ import { errorMessage as describeError } from "utils/error";
 import { ZotFlowLockExtension } from "ui/editor/zotflow-lock-extension";
 import { ZotFlowEditableRegionExtension } from "ui/editor/zotflow-editable-region-extension";
 import { handleEditorDrop } from "ui/editor/citation-helper";
+import { AutoSync } from "ui/auto-sync";
 import { startSync } from "ui/start-sync";
 import { promptNoteGone } from "ui/modals/note-gone-modal";
 
@@ -70,6 +71,7 @@ export default class ZotFlow extends Plugin {
     customThemes: CustomReaderTheme[] = [];
     cslFolder: CslFolderService;
     private zotFlowSettingTab: ZotFlowSettingTab | undefined;
+    private autoSync?: AutoSync;
     private citationSuggest: CitationSuggest;
     private sourceNoteActionElements = new WeakMap<MarkdownView, HTMLElement>();
 
@@ -524,6 +526,33 @@ export default class ZotFlow extends Plugin {
             }),
         );
 
+        this.app.workspace.onLayoutReady(() => {
+            const autoSync = new AutoSync({
+                available: () => !document.hidden && navigator.onLine,
+                busy: () => services.taskMonitor.getTasks().some(
+                    (task) => task.type === "sync" &&
+                        (task.status === "pending" || task.status === "running"),
+                ),
+                start: startSync,
+                needsPull: (id, type, version) =>
+                    workerBridge.dbHelper.needsLibraryPull(id, type, version),
+                reportError: (error) => services.logService.error(
+                    "Could not start automatic sync", "AutoSync", error,
+                ),
+            });
+            this.autoSync = autoSync;
+            this.register(() => autoSync.dispose());
+            this.registerDomEvent(document, "visibilitychange", () => autoSync.availabilityChanged());
+            this.registerDomEvent(window, "online", () => autoSync.networkChanged());
+            this.registerDomEvent(window, "offline", () => autoSync.networkChanged());
+            this.register(services.eventHub.localZoteroAnnotationEdited.subscribe((libraryID) => {
+                if (this.settings.librariesConfig[libraryID]?.mode === "bidirectional") {
+                    autoSync.annotationEdited(libraryID);
+                }
+            }));
+            this.configureAutoSync();
+        });
+
         // Hot-load custom CSL styles/locales from the configured vault folder.
         // create/modify are registered after layout-ready: "create" fires for
         // every existing file during startup indexing otherwise.
@@ -567,6 +596,7 @@ export default class ZotFlow extends Plugin {
         services.viewStateService.flushViewStateSave();
         services.readerDocumentCache.dispose();
         services.enhancementPack.dispose();
+        this.autoSync?.dispose();
         workerBridge.terminate();
         revokeBlobUrls();
     }
@@ -670,6 +700,7 @@ export default class ZotFlow extends Plugin {
         await this.loadSettings();
         workerBridge.updateSettings(this.settings);
         services.updateSettings(this.settings);
+        this.configureAutoSync();
         services.viewStateService.setViewStates(this.viewStates);
         services.viewStateService.setCustomThemes(this.customThemes);
         if (this.cslFolder) {
@@ -689,6 +720,12 @@ export default class ZotFlow extends Plugin {
         this.zotFlowSettingTab?.update();
     }
 
+    private configureAutoSync(): void {
+        const enabled = this.settings.autoSync && Object.values(this.settings.librariesConfig)
+            .some((library) => library.mode !== "ignored");
+        this.autoSync?.configure(enabled ? this.settings.zoteroapikey : "");
+    }
+
     async saveSettings() {
         // Store sensitive credentials in SecretStorage (cross-platform safe)
         saveCredentials(this.settings, this.app.secretStorage);
@@ -701,6 +738,7 @@ export default class ZotFlow extends Plugin {
         await this.saveData(data);
         workerBridge.updateSettings(this.settings);
         services.updateSettings(this.settings);
+        this.configureAutoSync();
 
         this.applyEditableRegionMarkerVisibility();
     }

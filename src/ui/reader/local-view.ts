@@ -6,6 +6,12 @@ import { copyAnnotationOnCreate } from "./auto-copy";
 import { getLinkedLocalSourceNote } from "utils/file";
 import { openSourceNote } from "utils/viewer";
 import { TagEditModal } from "ui/modals/tag-edit";
+import {
+    isManagedSnapshot,
+    readBoundSnapshot,
+    readVaultBinding,
+} from "./vault-binding";
+import { ZOTERO_READER_VIEW_TYPE } from "./view";
 
 import type {
     CreateReaderOptions,
@@ -47,6 +53,7 @@ export class LocalReaderView extends ItemView {
     private colorScheme: ColorScheme = "light"; // Default to light
     private readerOptions: Partial<CreateReaderOptions> = {};
     private dataManager?: LocalDataManager;
+    private renderedPath?: string;
     private knownAnnotationIds = new Set<string>();
     private unsubscribeLocalAnnotationChanged?: () => void;
     private documentLease?: ReaderDocumentLease;
@@ -122,6 +129,24 @@ export class LocalReaderView extends ItemView {
     async setState(state: LocalReaderViewState, result: ViewStateResult) {
         this.localReaderState = state;
 
+        if (state.file && isManagedSnapshot(state.file)) {
+            const path = state.file;
+            const binding = await this.resolveLibraryBinding(path);
+            if (this.localReaderState.file !== path || this.closing) return;
+            if (binding) {
+                await this.leaf.setViewState({
+                    type: ZOTERO_READER_VIEW_TYPE,
+                    active: this.app.workspace.activeLeaf === this.leaf,
+                    state: {
+                        libraryID: binding.libraryID,
+                        itemKey: binding.attachmentKey,
+                        vaultPath: path,
+                    },
+                });
+                return;
+            }
+        }
+
         // Single-instance guard: reveal an existing reader for this file and
         // close the duplicate leaf before loading the document again.
         if (state.file) {
@@ -170,6 +195,26 @@ export class LocalReaderView extends ItemView {
         return super.setState(state, result);
     }
 
+    private async resolveLibraryBinding(path: string) {
+        if (!services.settings.zoteroapikey) return undefined;
+        try {
+            const binding = await readVaultBinding(this.app.vault, path);
+            if (!binding || services.libraryCache.isIgnored(binding.libraryID)) {
+                return undefined;
+            }
+            const item = await workerBridge.dbHelper.getAttachmentItem(
+                binding.libraryID,
+                binding.attachmentKey,
+            );
+            if (item?.raw.data.contentType !== "text/html") return undefined;
+            await readBoundSnapshot(this.app.vault, path, binding);
+            return binding;
+        } catch {
+            // The vault copy remains readable when its binding cannot be verified.
+            return undefined;
+        }
+    }
+
     /** Find another leaf already showing, or currently opening, this file. */
     private findExistingLocalReaderLeaf(path: string): WorkspaceLeaf | null {
         for (const leaf of this.app.workspace.getLeavesOfType(
@@ -194,6 +239,17 @@ export class LocalReaderView extends ItemView {
 
     private async loadDocument(file: TFile) {
         const container = this.contentEl;
+        if (this.bridge && this.renderedPath !== file.path) {
+            this.unsubscribeLocalAnnotationChanged?.();
+            this.unsubscribeLocalAnnotationChanged = undefined;
+            const bridge = this.bridge;
+            this.bridge = undefined;
+            this.dataManager = undefined;
+            this.releaseDocumentLease();
+            await bridge.dispose();
+            if (this.closing || this.file !== file) return;
+        }
+        this.renderedPath = file.path;
         container.empty();
 
         const loadingEl = container.createDiv({ cls: "zotflow-loading" });
@@ -238,8 +294,10 @@ export class LocalReaderView extends ItemView {
             // Create bridge once
             if (!this.bridge) {
                 // Initialize data manager
-                this.dataManager = new LocalDataManager(file);
-                this.subscribeToLocalAnnotationChanges(file);
+                if (!isManagedSnapshot(file.path)) {
+                    this.dataManager = new LocalDataManager(file);
+                    this.subscribeToLocalAnnotationChanges(file);
+                }
                 this.bridge = new IframeReaderBridge(
                     container,
                     true,
@@ -409,7 +467,7 @@ export class LocalReaderView extends ItemView {
                     services.settings.autoDisableNoteImageTextTools;
                 const opts: Partial<CreateReaderOptions> = {
                     ...this.readerOptions,
-                    annotations: loadedAnnotations,
+                    annotations: loadedAnnotations ?? [],
                     colorScheme: this.colorScheme,
                     primaryViewState: viewState?.primaryViewState,
                     customThemes: services.viewStateService.getCustomThemes(),
@@ -418,6 +476,7 @@ export class LocalReaderView extends ItemView {
                     autoDisableImageTool: autoDisable,
                     fontFamily: services.settings.epubFontFamily || undefined,
                     ...themeOverrides,
+                    ...(isManagedSnapshot(file.path) ? { readOnly: true } : {}),
                 };
 
                 await this.bridge.initReader({
@@ -577,6 +636,7 @@ export class LocalReaderView extends ItemView {
      * Handle saved/updated annotations
      */
     private async handleAnnotationsSaved(annotations: AnnotationJSON[]) {
+        if (this.file && isManagedSnapshot(this.file.path)) return;
         if (this.dataManager) {
             for (const annotation of annotations) {
                 const isVisual =
@@ -618,6 +678,7 @@ export class LocalReaderView extends ItemView {
      * Optimization: Batch processing
      */
     private async handleAnnotationsDeleted(ids: string[]) {
+        if (this.file && isManagedSnapshot(this.file.path)) return;
         if (this.dataManager) {
             for (const id of ids) {
                 const annotation = this.dataManager.getAnnotation(id);

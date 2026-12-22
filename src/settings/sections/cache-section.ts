@@ -17,7 +17,9 @@ export class CacheSection {
     ) {}
 
     getDefinitions(): SettingDefinitionItem<SettingKey>[] {
-        const visible = () => this.plugin.settings.useCache;
+        const visible = () =>
+            this.plugin.settings.useCache ||
+            this.plugin.settings.attachmentDownloadMode === "atSync";
         return [
             {
                 type: "group",
@@ -41,7 +43,7 @@ export class CacheSection {
                     },
                     {
                         name: "Max Cache Limit (MB)",
-                        desc: "Set to 0 for unlimited.",
+                        desc: "Set to 0 for unlimited. Attachments kept for offline reading in At sync time mode are excluded.",
                         visible,
                         render: (setting) => {
                             setting.addText((text) => {
@@ -71,7 +73,7 @@ export class CacheSection {
                     },
                     {
                         name: "Purge Cache",
-                        desc: "Remove all cached attachment files.",
+                        desc: "Remove all cached attachment files, including offline downloads.",
                         visible,
                         render: (setting) => {
                             setting.addButton((button) =>

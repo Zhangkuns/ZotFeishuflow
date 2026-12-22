@@ -78,7 +78,7 @@ jobs:
             - name: Upload workflow artifact
               uses: actions/upload-artifact@v4
               with:
-                  name: obsidian-zotflow-${{ github.ref_name }}
+                  name: zotfeishuflow-${{ github.ref_name }}
                   path: |
                       main.js
                       manifest.json

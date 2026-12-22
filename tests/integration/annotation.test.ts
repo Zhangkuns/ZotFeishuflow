@@ -1026,7 +1026,9 @@ describe("updateAnnotationComment", () => {
 
         expect(await h.getRow("ANNO0001")).toBeUndefined();
         expect((await db.syncDeleteLog.get([USER_ID, "ANNO0001"]))!.snapshot.raw.data).toMatchObject({ annotationComment: "old" });
-        expect(h.host.events).toEqual([]);
+        expect(h.host.events).toEqual([
+            { name: "localZoteroAnnotationEdited", args: [USER_ID] },
+        ]);
     });
 
     it("tells the main thread the annotation changed", async () => {

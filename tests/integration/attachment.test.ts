@@ -82,14 +82,14 @@ describe("reader document revisions", () => {
         }));
         h.host.statExternalFile = statExternalFile;
 
-        await expect(h.service.getReaderDocumentRevision(item)).resolves.toEqual(
-            {
-                kind: "external",
-                path: "/papers/current.pdf",
-                mtime: 1234,
-                size: 5678,
-            },
-        );
+        await expect(
+            h.service.getReaderDocumentRevision(item),
+        ).resolves.toEqual({
+            kind: "external",
+            path: "/papers/current.pdf",
+            mtime: 1234,
+            size: 5678,
+        });
         expect(statExternalFile).toHaveBeenCalledWith("/papers/current.pdf");
     });
 
@@ -103,22 +103,24 @@ describe("reader document revisions", () => {
         const item = await h.seedAttachment("ATTACH01");
         h.host.statExternalFile = async () => ({ mtime: 10, size: 20 });
 
-        await expect(h.service.getReaderDocumentRevision(item)).resolves.toEqual(
-            {
-                kind: "external",
-                path: "/zotero/storage/ATTACH01/ATTACH01.pdf",
-                mtime: 10,
-                size: 20,
-            },
-        );
+        await expect(
+            h.service.getReaderDocumentRevision(item),
+        ).resolves.toEqual({
+            kind: "external",
+            path: "/zotero/storage/ATTACH01/ATTACH01.pdf",
+            mtime: 10,
+            size: 20,
+        });
     });
 
     it("keeps remote attachments on their library revision", async () => {
         const item = await h.seedAttachment("ATTACH01");
 
-        await expect(h.service.getReaderDocumentRevision(item)).resolves.toEqual(
-            { kind: "library" },
-        );
+        await expect(
+            h.service.getReaderDocumentRevision(item),
+        ).resolves.toEqual({
+            kind: "library",
+        });
     });
 
     it("disables sharing when external metadata cannot be read", async () => {
@@ -130,9 +132,11 @@ describe("reader document revisions", () => {
             throw new Error("stat failed");
         };
 
-        await expect(h.service.getReaderDocumentRevision(item)).resolves.toEqual(
-            { kind: "volatile" },
-        );
+        await expect(
+            h.service.getReaderDocumentRevision(item),
+        ).resolves.toEqual({
+            kind: "volatile",
+        });
         expect(
             h.host.logs.some(
                 (entry) =>
@@ -215,16 +219,18 @@ describe("cache miss and staleness", () => {
 
         expect(await readBlob(blob)).toEqual([1, 2, 3]);
         expect(h.fetches).toHaveLength(1);
-        expect(
-            h.host.logs.some((l) => l.message.includes("Cache STALE")),
-        ).toBe(true);
+        expect(h.host.logs.some((l) => l.message.includes("Cache STALE"))).toBe(
+            true,
+        );
     });
 
     it("downloads when there is no cache entry", async () => {
         const item = await h.seedAttachment("ATTACH01");
         h.setApiPayload(bytes(7, 7));
 
-        expect(await readBlob(await h.service.getFileBlob(item))).toEqual([7, 7]);
+        expect(await readBlob(await h.service.getFileBlob(item))).toEqual([
+            7, 7,
+        ]);
         expect(h.fetches).toHaveLength(1);
     });
 
@@ -308,12 +314,7 @@ describe("download lock", () => {
         ).toBe(true);
     });
 
-    it("does NOT dedupe two calls issued in the same tick", async () => {
-        // The lock is registered only after `db.items.get` and the cache
-        // lookup, so both callers clear the `has()` check before either sets
-        // it and the file is fetched twice. Small window, but deterministic
-        // when two panes open the same attachment together. Pinned as current
-        // behaviour, not as desired behaviour.
+    it("deduplicates concurrent requests before starting the download", async () => {
         const item = await h.seedAttachment("ATTACH01");
         h.blockFetch();
 
@@ -324,7 +325,7 @@ describe("download lock", () => {
         h.releaseFetch();
         await both;
 
-        expect(h.fetches).toHaveLength(2);
+        expect(h.fetches).toHaveLength(1);
     });
 
     it("releases the lock so a later call can download again", async () => {
@@ -403,10 +404,10 @@ describe("MD5 integrity", () => {
         ).toBe(true);
     });
 
-    it("keeps the server digest when a WebDAV copy disagrees", async () => {
+    it("keeps the actual digest when a WebDAV copy disagrees", async () => {
         // WebDAV can legitimately lag Zotero. The file is still served — the
         // user would rather read a slightly old copy than nothing — but the
-        // recorded digest stays the server's so the next sync can repair it.
+        // recorded digest reflects the bytes so the next sync retries the download.
         h = await createAttachmentHarness({ settings: { useWebDav: true } });
         const item = await h.seedAttachment("ATTACH01", {
             linkMode: "imported_url",
@@ -417,7 +418,7 @@ describe("MD5 integrity", () => {
         await h.service.getFileBlob(item);
 
         expect((await h.getCached("ATTACH01"))!.md5).toBe(
-            "staleserverdigest0000000000000000",
+            SparkMD5.ArrayBuffer.hash(h.webdav.payload),
         );
         expect(
             h.host.logs.some((l) =>
@@ -676,7 +677,11 @@ describe("LRU pruning", () => {
     it("treats a limit of zero as no limit at all", async () => {
         h = await createAttachmentHarness({ settings: { maxCacheSizeMB: 0 } });
         await seedAged([
-            { key: "OLD00001", size: 50 * MB, accessed: "2020-01-01T00:00:00Z" },
+            {
+                key: "OLD00001",
+                size: 50 * MB,
+                accessed: "2020-01-01T00:00:00Z",
+            },
         ]);
         const item = await h.seedAttachment("ATTACH01");
         h.setApiPayload(bytesOfSize(50 * MB));
@@ -971,5 +976,43 @@ describe("updateSettings", () => {
         expect(await readBlob(await h.service.getFileBlob(item))).toEqual([
             1, 2, 3,
         ]);
+    });
+});
+
+describe("offline attachment downloads", () => {
+    it("leaves attachments on demand by default", async () => {
+        await h.seedAttachment("ATTACH01");
+        const signal = new AbortController().signal;
+        expect(
+            await h.service.downloadOfflineAttachments(
+                [USER_ID],
+                signal,
+                vi.fn(),
+            ),
+        ).toEqual({});
+        expect(h.fetches).toHaveLength(0);
+    });
+
+    it("saves PDF and HTML for offline use with the normal cache disabled", async () => {
+        h = await createAttachmentHarness({
+            settings: { attachmentDownloadMode: "atSync", useCache: false },
+        });
+        const pdf = await h.seedAttachment("ATTACH01");
+        await h.seedAttachment("ATTACH02", { contentType: "text/html" });
+        await h.seedAttachment("ATTACH03", { linkMode: "linked_file" });
+        const signal = new AbortController().signal;
+        expect(
+            await h.service.downloadOfflineAttachments(
+                [USER_ID],
+                signal,
+                vi.fn(),
+            ),
+        ).toEqual({ attachmentsReady: 2, attachmentsFailed: 0 });
+        expect((await h.getCached("ATTACH01"))?.offline).toBe(true);
+        expect((await h.getCached("ATTACH02"))?.offline).toBe(true);
+        h.setApiStatus(503);
+        await h.service.getFileBlob(pdf);
+        await h.service.downloadOfflineAttachments([USER_ID], signal, vi.fn());
+        expect(h.fetches).toHaveLength(2);
     });
 });

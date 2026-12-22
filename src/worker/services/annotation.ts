@@ -1,5 +1,9 @@
 import { db, getCombinations } from "db/db";
-import { annotationItemFromJSON, getAnnotationJson } from "db/annotation";
+import {
+    annotationItemFromJSON,
+    getAnnotationJson,
+    preserveFeishuImageRefs,
+} from "db/annotation";
 import {
     createLocalItems,
     deleteLocalItems,
@@ -146,6 +150,12 @@ export class AnnotationService {
             if (existing) {
                 // === Update ===
                 if (!json.isExternal) {
+                    if (annotationData.annotationPosition !== undefined) {
+                        annotationData.annotationPosition = preserveFeishuImageRefs(
+                            existing.raw.data.annotationPosition,
+                            annotationData.annotationPosition,
+                        );
+                    }
                     if (
                         this.annotationDataDiff(
                             existing.raw.data,
@@ -210,7 +220,15 @@ export class AnnotationService {
                 key,
                 itemType: "annotation",
                 edit: (d) => {
-                    Object.assign(d, data);
+                    if (d.itemType !== "annotation") return;
+                    const patch = { ...data };
+                    if (patch.annotationPosition !== undefined) {
+                        patch.annotationPosition = preserveFeishuImageRefs(
+                            d.annotationPosition,
+                            patch.annotationPosition,
+                        );
+                    }
+                    Object.assign(d, patch);
                 },
             })),
         );
@@ -232,6 +250,7 @@ export class AnnotationService {
 
         // Trigger source-note update (debounced, fire & forget)
         if (hasChanges) {
+            this.parentHost.emit("localZoteroAnnotationEdited", libraryID);
             this.parentHost.log(
                 "debug",
                 `Triggering update for note: ${paperKey}`,
@@ -322,6 +341,8 @@ export class AnnotationService {
             libraryID,
             items.map((i) => i.key),
         );
+
+        if (items.length) this.parentHost.emit("localZoteroAnnotationEdited", libraryID);
 
         // Trigger source-note update
         this.noteService
@@ -417,6 +438,7 @@ export class AnnotationService {
             "AnnotationService",
         );
 
+        this.parentHost.emit("localZoteroAnnotationEdited", libraryID);
         this.parentHost.emit(
             "annotationChanged",
             libraryID,

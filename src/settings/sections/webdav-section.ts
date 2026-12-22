@@ -15,6 +15,8 @@ interface WebDavDraft {
 /** Declarative WebDAV settings with verify-before-save credentials. */
 export class WebDavSection {
     private draft: WebDavDraft;
+    private draftEdited = false;
+    private verifying = false;
 
     constructor(
         private readonly plugin: ZotFlow,
@@ -61,10 +63,11 @@ export class WebDavSection {
                             setting.addText((text) => {
                                 text.setPlaceholder("https://...")
                                     .setValue(this.draft.url)
-                                    .setDisabled(this.isVerified())
-                                    .onChange((value) => {
-                                        this.draft.url = value.trim();
-                                    });
+                                    .setDisabled(this.isVerified());
+                                text.inputEl.addEventListener("input", () => {
+                                    this.draft.url = text.inputEl.value.trim();
+                                    this.draftEdited = true;
+                                });
                                 text.inputEl.setCssStyles({ width: "100%" });
                             });
                         },
@@ -76,10 +79,11 @@ export class WebDavSection {
                             setting.addText((text) => {
                                 text.setPlaceholder("username")
                                     .setValue(this.draft.user)
-                                    .setDisabled(this.isVerified())
-                                    .onChange((value) => {
-                                        this.draft.user = value.trim();
-                                    });
+                                    .setDisabled(this.isVerified());
+                                text.inputEl.addEventListener("input", () => {
+                                    this.draft.user = text.inputEl.value.trim();
+                                    this.draftEdited = true;
+                                });
                             });
                         },
                     },
@@ -90,10 +94,11 @@ export class WebDavSection {
                             setting.addText((text) => {
                                 text.setPlaceholder("password")
                                     .setValue(this.draft.password)
-                                    .setDisabled(this.isVerified())
-                                    .onChange((value) => {
-                                        this.draft.password = value.trim();
-                                    });
+                                    .setDisabled(this.isVerified());
+                                text.inputEl.addEventListener("input", () => {
+                                    this.draft.password = text.inputEl.value;
+                                    this.draftEdited = true;
+                                });
                                 text.inputEl.type = "password";
                             });
 
@@ -122,6 +127,7 @@ export class WebDavSection {
 
                                 button
                                     .setButtonText("Verify & Connect")
+                                    .setDisabled(this.verifying)
                                     .setCta()
                                     .onClick(async () => {
                                         await this.verifyAndConnect(button);
@@ -134,8 +140,14 @@ export class WebDavSection {
         ];
     }
 
-    reset(): void {
+    refreshFromSettings(): void {
+        // Vault sync can reload settings while the mobile keyboard is open.
+        if (!this.draftEdited || this.isVerified()) this.reset();
+    }
+
+    private reset(): void {
         this.draft = this.createDraft();
+        this.draftEdited = false;
     }
 
     private createDraft(): WebDavDraft {
@@ -147,14 +159,18 @@ export class WebDavSection {
     }
 
     private isVerified(): boolean {
-        return !!this.plugin.settings.webDavUrl;
+        const { webDavUrl, webDavUser, webdavpassword } = this.plugin.settings;
+        return !!(webDavUrl && webDavUser && webdavpassword);
     }
 
     private async verifyAndConnect(button: {
         setButtonText(text: string): unknown;
         setDisabled(disabled: boolean): unknown;
     }): Promise<void> {
-        if (!this.draft.url || !this.draft.user || !this.draft.password) {
+        if (this.verifying) return;
+        const draft = this.draft;
+        const { url, user, password } = draft;
+        if (!url || !user || !password) {
             services.notificationService.notify(
                 "warning",
                 "Please fill in all fields.",
@@ -162,21 +178,27 @@ export class WebDavSection {
             return;
         }
 
+        this.verifying = true;
         button.setButtonText("Verifying...");
         button.setDisabled(true);
 
         try {
-            await workerBridge.webdav.verify(
-                this.draft.url,
-                this.draft.user,
-                this.draft.password,
-            );
-            this.plugin.settings.webDavUrl = this.draft.url;
-            this.plugin.settings.webDavUser = this.draft.user;
-            this.plugin.settings.webdavpassword = this.draft.password;
+            await workerBridge.webdav.verify(url, user, password);
+            if (
+                draft !== this.draft ||
+                url !== draft.url ||
+                user !== draft.user ||
+                password !== draft.password ||
+                !this.plugin.settings.useWebDav
+            ) {
+                return;
+            }
+            this.plugin.settings.webDavUrl = url;
+            this.plugin.settings.webDavUser = user;
+            this.plugin.settings.webdavpassword = password;
             await this.plugin.saveSettings();
+            this.reset();
             services.notificationService.notify("success", "WebDAV Connected!");
-            this.requestUpdate();
         } catch (error) {
             services.logService.error(
                 "WebDAV verification failed",
@@ -187,8 +209,9 @@ export class WebDavSection {
                 "error",
                 `Connection failed: ${describeError(error)}`,
             );
-            button.setButtonText("Verify & Connect");
-            button.setDisabled(false);
+        } finally {
+            this.verifying = false;
+            this.requestUpdate();
         }
     }
 }

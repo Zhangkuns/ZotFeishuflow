@@ -13,6 +13,9 @@ export class EventHub {
         [libraryID: number, annotationKey: string, parentItemKey: string]
     >();
 
+    /** Fires after a local change to an annotation on a Zotero attachment. */
+    public readonly localZoteroAnnotationEdited = new EventBus<[libraryID: number]>();
+
     /** Fires when a LOCAL attachment's annotation is edited from the source-note editable region. */
     public readonly localAnnotationChanged = new EventBus<
         [attachmentPath: string, annotationId: string]
@@ -75,6 +78,7 @@ export type EventArgs<K extends keyof EventHub> =
  */
 export type WorkerEventName =
     | "annotationChanged"
+    | "localZoteroAnnotationEdited"
     | "noteChangedByEditor"
     | "noteChangedByNoteView"
     | "treeChanged"

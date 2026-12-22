@@ -39,7 +39,7 @@ export class ZotFlowDB extends Dexie {
     uploadJournal!: Table<IDBUploadJournal, [number, string]>;
 
     constructor() {
-        super("zotflow-dev");
+        super("zotfeishuflow");
 
         // Schema Definition
         this.version(1).stores({

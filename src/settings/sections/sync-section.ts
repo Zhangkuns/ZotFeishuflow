@@ -112,6 +112,26 @@ export class SyncSection {
                         },
                     },
                     {
+                        name: "Sync automatically",
+                        desc: "Sync Zotero annotation edits after 3 seconds and fetch changes from other devices while Obsidian is open. Uses your existing Zotero API key.",
+                        control: {
+                            type: "toggle",
+                            key: "autoSync",
+                        },
+                    },
+                    {
+                        name: "下载附件 / Download attachments",
+                        desc: "同步时下载 PDF 和 HTML 供离线阅读，或在打开附件时下载。离线文件不受缓存大小限制。",
+                        control: {
+                            type: "dropdown",
+                            key: "attachmentDownloadMode",
+                            options: {
+                                onDemand: "按需 / As needed",
+                                atSync: "同步时 / At sync time",
+                            },
+                        },
+                    },
+                    {
                         name: "Auto-update source notes after sync",
                         desc: "When enabled, source notes for items changed during sync are automatically refreshed (incremental — unchanged notes are skipped).",
                         control: {
@@ -151,8 +171,7 @@ export class SyncSection {
                                 container,
                                 () =>
                                     disposed ||
-                                    renderVersion !==
-                                        this.libraryRenderVersion,
+                                    renderVersion !== this.libraryRenderVersion,
                             );
                             return () => {
                                 disposed = true;

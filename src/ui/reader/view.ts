@@ -7,6 +7,7 @@ import { invalidateTagAutocompleteCache } from "ui/search/autocomplete-data";
 import { ViewStateService } from "services/view-state-service";
 import { openSourceNote } from "utils/viewer";
 import { TagEditModal } from "ui/modals/tag-edit";
+import { readBoundSnapshot, readVaultBinding } from "./vault-binding";
 
 import type { ViewStateResult } from "obsidian";
 import type { AttachmentData, AnnotationData } from "types/zotero-item";
@@ -34,6 +35,7 @@ export const ZOTERO_READER_VIEW_TYPE = "zotflow-zotero-reader-view";
 interface ReaderViewState extends Record<string, unknown> {
     libraryID: number;
     itemKey: string;
+    vaultPath?: string;
 }
 
 /** Obsidian `ItemView` that embeds the Zotero reader iframe for remote/cloud attachments. */
@@ -136,6 +138,7 @@ export class ZoteroReaderView extends ItemView {
         state: ReaderViewState,
         result: ViewStateResult,
     ): Promise<void> {
+        const previousPath = this.readerState.vaultPath;
         this.readerState = state;
 
         // Single-instance guard: reveal an existing reader for this attachment
@@ -173,6 +176,7 @@ export class ZoteroReaderView extends ItemView {
             if (
                 current?.libraryID === state.libraryID &&
                 current.key === state.itemKey &&
+                previousPath === state.vaultPath &&
                 this.bridge &&
                 ACTIVE_BRIDGE_STATES.has(this.bridge.state)
             ) {
@@ -186,11 +190,11 @@ export class ZoteroReaderView extends ItemView {
 
             if (!_keyInfo) {
                 services.logService.error(
-                    `Key ${services.settings.zoteroapikey} doesn't exist`,
+                    "Zotero account is not configured",
                     "ZoteroReaderView",
                 );
                 throw new Error(
-                    `Key ${services.settings.zoteroapikey} doesn't exist`,
+                    "Zotero account is not configured",
                 );
             }
 
@@ -313,10 +317,21 @@ export class ZoteroReaderView extends ItemView {
         }
 
         try {
-            const revision =
-                await workerBridge.attachment.getReaderDocumentRevision(
-                    this.attachmentItem,
-                );
+            const vaultPath = this.readerState.vaultPath;
+            const binding = vaultPath
+                ? await readVaultBinding(this.app.vault, vaultPath)
+                : undefined;
+            if (vaultPath && (
+                !binding ||
+                binding.libraryID !== this.attachmentItem.libraryID ||
+                binding.attachmentKey !== this.attachmentItem.key ||
+                this.attachmentItem.raw.data.contentType !== "text/html"
+            )) {
+                throw new Error("The vault snapshot has no matching Zotero attachment");
+            }
+            const revision = vaultPath
+                ? { kind: "volatile" as const }
+                : await workerBridge.attachment.getReaderDocumentRevision(this.attachmentItem);
             if (superseded()) return;
             const documentKey = getLibraryReaderDocumentKey(
                 this.attachmentItem,
@@ -439,18 +454,22 @@ export class ZoteroReaderView extends ItemView {
                 documentKey,
                 async () => {
                     try {
+                        if (vaultPath && binding) {
+                            const buffer = await readBoundSnapshot(this.app.vault, vaultPath, binding);
+                            return { blob: new Blob([buffer], { type: "text/html" }) };
+                        }
                         return await workerBridge.downloadAttachment(
                             this.attachmentItem,
                         );
                     } catch (e) {
                         services.logService.error(
-                            "Failed to download attachment",
+                            vaultPath ? "Could not verify the vault snapshot" : "Failed to download attachment",
                             "ZoteroReaderView",
                             e,
                         );
                         services.notificationService.notify(
                             "error",
-                            "Failed to download attachment",
+                            vaultPath ? "Could not verify the vault snapshot" : "Failed to download attachment",
                         );
                         throw e;
                     }
@@ -975,6 +994,7 @@ export class ZoteroReaderView extends ItemView {
                         annotationKey,
                         tags,
                     );
+                    services.eventHub.localZoteroAnnotationEdited.emit(libraryID);
                     invalidateTagAutocompleteCache();
 
                     // Push updated tags back into the reader iframe.

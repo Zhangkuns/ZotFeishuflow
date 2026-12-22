@@ -628,6 +628,7 @@ const exposedApi: WorkerAPI = {
             libraryId,
             _libraryNote,
             _currentSettings,
+            _attachment,
         );
     },
 

@@ -27,6 +27,17 @@ export class DbHelperService {
         this.settings = settings;
     }
 
+    /** Ignore stream notifications the local sync cursors already cover. */
+    async needsLibraryPull(libraryID: number, type: "user" | "group", version: number): Promise<boolean> {
+        const mode = this.settings.librariesConfig[libraryID]?.mode;
+        if (!mode || mode === "ignored") return false;
+        const library = await db.libraries.get(libraryID);
+        return !!library && library.type === type && (
+            !!library.needsFullSync || (library.itemVersion ?? 0) < version ||
+            (library.collectionVersion ?? 0) < version
+        );
+    }
+
     /**
      * Get filtered library IDs based on settings and API key access.
      */

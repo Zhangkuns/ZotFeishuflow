@@ -235,6 +235,7 @@ export class SyncService {
             }
         }
 
+        const syncedLibraryIDs: number[] = [];
         let successCount = 0;
         let failCount = 0;
         const changedItems: ItemIdentifier[] = [];
@@ -261,6 +262,7 @@ export class SyncService {
                     await db.libraries.update(libKey, {
                         syncedAt: new Date().toISOString().split(".")[0] + "Z",
                     });
+                    syncedLibraryIDs.push(libKey);
                     successCount++;
                 } catch (error: unknown) {
                     if (signal?.aborted) throw error;
@@ -279,7 +281,7 @@ export class SyncService {
                 this.parentHost.notify("info", `Sync finished with ${failCount} errors.`);
             }
 
-            return { successCount, failCount, changedItems, syncedLibraryIDs: activeLibraries };
+            return { successCount, failCount, changedItems, syncedLibraryIDs };
         } catch (error) {
             this.parentHost.log("error", errorMessage(error), "SyncService", error);
             this.parentHost.notify("error", `Critical Sync Failure: ${errorMessage(error)}`);

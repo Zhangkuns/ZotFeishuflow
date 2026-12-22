@@ -163,3 +163,19 @@ export async function getAnnotationJson(
 
     return annotationJson;
 }
+
+/** The desktop plugin owns screenshot attachment references. */
+export function preserveFeishuImageRefs(
+    stored: string | undefined,
+    incoming: string,
+): string {
+    const key = "zoteroFeishuNoteImages";
+    const previous = JSON.parse(stored || "{}") as Record<string, unknown>;
+    const next = JSON.parse(incoming) as Record<string, unknown>;
+    if (Object.prototype.hasOwnProperty.call(previous, key)) {
+        next[key] = previous[key];
+    } else {
+        delete next[key];
+    }
+    return JSON.stringify(next);
+}

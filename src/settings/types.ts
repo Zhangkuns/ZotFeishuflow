@@ -37,6 +37,7 @@ export interface ZotFlowSettings {
     librariesConfig: Record<string, LibraryConfig>;
     syncInterval: number; // in minutes
     autoSync: boolean;
+    attachmentDownloadMode: "onDemand" | "atSync";
     useWebDav: boolean;
     webDavUrl?: string;
     webDavUser?: string;
@@ -119,6 +120,7 @@ export const DEFAULT_SETTINGS: ZotFlowSettings = {
     librariesConfig: {},
     syncInterval: 30,
     autoSync: false,
+    attachmentDownloadMode: "onDemand",
     useWebDav: false,
     useCache: true,
     maxCacheSizeMB: 500,

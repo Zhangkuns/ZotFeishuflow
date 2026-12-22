@@ -135,7 +135,9 @@ export interface IDBZoteroFile {
     buffer: ArrayBuffer; // File bytes (stored inline as ArrayBuffer, not Blob — see AttachmentService for the WebKit/iPadOS rationale)
     mimeType: string;
     fileName: string;
-    md5: string; // File MD5 (API returned), used to determine if re-download is needed
+    md5: string; // Digest of the cached bytes
+    itemVersion?: number; // Freshness fallback when Zotero supplies no file MD5
+    offline?: boolean;
     lastAccessedAt: string;
     size: number;
 }

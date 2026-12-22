@@ -82,7 +82,7 @@ export class ZotFlowSettingTab extends PluginSettingTab {
 
     refreshFromSettings(): void {
         this.syncSection.reset();
-        this.webDavSection.reset();
+        this.webDavSection.refreshFromSettings();
         this.cacheSection.reset();
         this.update();
     }

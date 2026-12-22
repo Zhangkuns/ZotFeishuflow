@@ -1,6 +1,7 @@
 import { BaseTask } from "../base";
 import { db } from "db/db";
 import type { IParentProxy } from "bridge/types";
+import type { AttachmentService } from "worker/services/attachment";
 import type { SyncService } from "worker/services/sync";
 import type { LibraryNoteService } from "worker/services/library-note";
 import type { TaskManager } from "../manager";
@@ -17,6 +18,7 @@ export class SyncTask extends BaseTask {
         private taskManager?: TaskManager,
         private libraryNoteService?: LibraryNoteService,
         private settings?: ZotFlowSettings,
+        private attachmentService?: AttachmentService,
     ) {
         super("sync", parentHost);
         this.displayText = libraryId
@@ -60,6 +62,47 @@ export class SyncTask extends BaseTask {
                 changedItems: changedItems.length,
             },
         };
+
+        if (
+            this.attachmentService &&
+            !signal.aborted &&
+            syncedLibraryIDs.length
+        ) {
+            try {
+                const attachments =
+                    await this.attachmentService.downloadOfflineAttachments(
+                        syncedLibraryIDs,
+                        signal,
+                        (done, total) =>
+                            this.reportProgress(
+                                done,
+                                total,
+                                "Preparing offline attachments…",
+                            ),
+                    );
+                Object.assign(this.result.details!, attachments);
+                if (attachments.attachmentsFailed && !signal.aborted) {
+                    this.parentHost.notify(
+                        "warning",
+                        `${attachments.attachmentsFailed} attachments could not be saved for offline reading. See Activity Center.`,
+                    );
+                }
+            } catch (error) {
+                this.result.details!.attachmentDownloadError = 1;
+                this.parentHost.log(
+                    "warn",
+                    "Offline attachment scan failed",
+                    "SyncTask",
+                    error,
+                );
+                this.parentHost.notify(
+                    "warning",
+                    "Offline attachment scan failed. See Activity Center.",
+                );
+            }
+        }
+
+        if (signal.aborted) throw new Error("Aborted");
 
         // Auto-update source notes for changed items, if enabled.
         if (
@@ -159,7 +202,8 @@ export class SyncTask extends BaseTask {
             // the resolved top-level item itself is in the Zotero trash. A
             // trashed child may still resolve to a live parent, which should be
             // refreshed so the removed child disappears from its source note.
-            if (!item || CHILD_TYPES.has(item.itemType) || item.trashed) continue;
+            if (!item || CHILD_TYPES.has(item.itemType) || item.trashed)
+                continue;
 
             const dedupKey = `${libraryID}:${item.key}`;
             if (seen.has(dedupKey)) continue;

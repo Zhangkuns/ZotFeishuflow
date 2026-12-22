@@ -92,6 +92,7 @@ export class TaskManager {
         libraryId?: number,
         libraryNoteService?: LibraryNoteService,
         settings?: ZotFlowSettings,
+        attachmentService?: import("worker/services/attachment").AttachmentService,
     ) {
         const scope: number | "all" = libraryId ?? "all";
         const existing = this.activeSyncs.get(scope);
@@ -112,6 +113,7 @@ export class TaskManager {
             this,
             libraryNoteService,
             settings,
+            attachmentService,
         );
         this.activeSyncs.set(scope, task.id);
 

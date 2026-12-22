@@ -115,6 +115,7 @@ jobs:
                     SHA256SUMS.txt
 
             - name: Request Enhancement Pack beta if needed
+              if: github.repository == 'duanxianpi/zotflow'
               uses: actions/github-script@v7
               env:
                   RELEASE_VERSION: ${{ github.ref_name }}
