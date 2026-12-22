@@ -81,7 +81,7 @@ export class AttachmentService {
             if (signal.aborted || !this.shouldKeepOffline(item)) break;
             onProgress(attachmentsReady + attachmentsFailed, eligible.length);
             try {
-                await this.getFileBlob(item);
+                await this.getFileBlob(item, { showDownloadNotices: false });
                 if (!this.shouldKeepOffline(item)) break;
                 const cached = await db.files.get([item.libraryID, item.key]);
                 if (!cached?.offline || !this.isCurrent(item, cached)) {
@@ -218,6 +218,7 @@ export class AttachmentService {
      */
     async getFileBlob(
         attachmentItem: IDBZoteroItem<AttachmentData>,
+        { showDownloadNotices = true }: { showDownloadNotices?: boolean } = {},
     ): Promise<Blob> {
         const { libraryID, key: itemKey } = attachmentItem;
         this.parentHost.log(
@@ -403,7 +404,7 @@ export class AttachmentService {
         const existingDownload = this.downloadLocks.get(lockKey);
         if (existingDownload) return existingDownload;
 
-        const task = this._downloadTask(item).finally(() => {
+        const task = this._downloadTask(item, showDownloadNotices).finally(() => {
             this.downloadLocks.delete(lockKey);
             this.parentHost.log(
                 "debug",
@@ -433,6 +434,7 @@ export class AttachmentService {
      */
     private async _downloadTask(
         item: IDBZoteroItem<AttachmentData>,
+        showDownloadNotices: boolean,
     ): Promise<Blob> {
         const startedAt = Date.now();
         let buffer: ArrayBuffer | null = null;
@@ -483,10 +485,12 @@ export class AttachmentService {
             case "imported_file":
             case "imported_url":
                 // Start Download Task (with Lock)
-                this.parentHost.notify(
-                    "info",
-                    `Downloading ${item.raw.data.filename || item.raw.data.title || item.key}...`,
-                );
+                if (showDownloadNotices) {
+                    this.parentHost.notify(
+                        "info",
+                        `Downloading ${item.raw.data.filename || item.raw.data.title || item.key}...`,
+                    );
+                }
 
                 // Try WebDAV first if enabled
                 if (this.settings.useWebDav) {
@@ -556,10 +560,12 @@ export class AttachmentService {
                     );
                 }
 
-                this.parentHost.notify(
-                    "info",
-                    `Downloaded ${item.raw.data.filename || item.raw.data.title || item.key}`,
-                );
+                if (showDownloadNotices) {
+                    this.parentHost.notify(
+                        "info",
+                        `Downloaded ${item.raw.data.filename || item.raw.data.title || item.key}`,
+                    );
+                }
 
                 break;
             default:
@@ -583,10 +589,12 @@ export class AttachmentService {
                     },
                 );
 
-                this.parentHost.notify(
-                    "info",
-                    `Downloaded ${item.raw.data.filename || item.raw.data.title || item.key}`,
-                );
+                if (showDownloadNotices) {
+                    this.parentHost.notify(
+                        "info",
+                        `Downloaded ${item.raw.data.filename || item.raw.data.title || item.key}`,
+                    );
+                }
 
                 break;
         }

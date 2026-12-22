@@ -307,6 +307,10 @@ describe("download lock", () => {
 
         expect(h.fetches).toHaveLength(1);
         expect(await readBlob(a)).toEqual(await readBlob(b));
+        expect(h.host.notices.map(({ message }) => message)).toEqual([
+            expect.stringMatching(/^Downloading /),
+            expect.stringMatching(/^Downloaded /),
+        ]);
         expect(
             h.host.logs.some((l) =>
                 l.message.includes("Download already in progress"),
@@ -1058,9 +1062,39 @@ describe("offline attachment downloads", () => {
         ).toEqual({ attachmentsReady: 2, attachmentsFailed: 0 });
         expect((await h.getCached("ATTACH01"))?.offline).toBe(true);
         expect((await h.getCached("ATTACH02"))?.offline).toBe(true);
+        expect(h.host.notices).toHaveLength(0);
         h.setApiStatus(503);
         await h.service.getFileBlob(pdf);
         await h.service.downloadOfflineAttachments([USER_ID], signal, vi.fn());
         expect(h.fetches).toHaveLength(2);
+    });
+
+    it("shares a quiet offline download with a reader opening the same file", async () => {
+        h = await createAttachmentHarness({
+            settings: { attachmentDownloadMode: "atSync" },
+        });
+        const item = await h.seedAttachment("ATTACH01");
+        h.blockFetch();
+
+        const offline = h.service.downloadOfflineAttachments(
+            [USER_ID],
+            new AbortController().signal,
+            vi.fn(),
+        );
+        try {
+            await vi.waitFor(() => expect(h.fetches).toHaveLength(1));
+            const reader = h.service.getFileBlob(item);
+            h.releaseFetch();
+
+            expect((await reader).size).toBeGreaterThan(0);
+            expect(await offline).toEqual({
+                attachmentsReady: 1,
+                attachmentsFailed: 0,
+            });
+            expect(h.fetches).toHaveLength(1);
+            expect(h.host.notices).toHaveLength(0);
+        } finally {
+            h.releaseFetch();
+        }
     });
 });
