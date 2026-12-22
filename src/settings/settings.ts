@@ -5,6 +5,7 @@ import { CitationSection } from "settings/sections/citation-section";
 import { CslSection } from "settings/sections/csl-section";
 import { GeneralSection } from "settings/sections/general-section";
 import { SyncSection } from "settings/sections/sync-section";
+import { UpdateSection } from "settings/sections/update-section";
 import { WebDavSection } from "settings/sections/webdav-section";
 import { DEFAULT_SETTINGS } from "settings/types";
 
@@ -18,6 +19,7 @@ export class ZotFlowSettingTab extends PluginSettingTab {
 
     private readonly syncSection: SyncSection;
     private readonly webDavSection: WebDavSection;
+    private readonly updateSection: UpdateSection;
     private readonly cacheSection: CacheSection;
 
     constructor(app: App, plugin: ZotFlow) {
@@ -28,6 +30,7 @@ export class ZotFlowSettingTab extends PluginSettingTab {
         const requestUpdate = () => this.update();
         this.syncSection = new SyncSection(plugin, requestUpdate);
         this.webDavSection = new WebDavSection(plugin, requestUpdate);
+        this.updateSection = new UpdateSection(plugin);
         this.cacheSection = new CacheSection(plugin, requestUpdate);
     }
 
@@ -36,7 +39,10 @@ export class ZotFlowSettingTab extends PluginSettingTab {
             {
                 type: "page",
                 name: "General",
-                items: new GeneralSection(this.plugin).getDefinitions(),
+                items: [
+                    ...new GeneralSection(this.plugin).getDefinitions(),
+                    this.updateSection.getDefinition(),
+                ],
             },
             {
                 type: "page",
