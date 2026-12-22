@@ -1,11 +1,11 @@
 {
 	"id": "zotfeishuflow",
 	"name": "ZotFeishuflow",
-	"version": "1.7.2",
+	"version": "1.7.3",
 	"minAppVersion": "1.13.4",
-	"description": "Read Zotero snapshots from your vault and sync their annotations.",
-	"author": "Xianpi Duan",
-	"authorUrl": "https://github.com/duanxianpi/",
+	"description": "Read Zotero PDF, EPUB, and HTML attachments, sync annotations with Zotero, and download attachments for offline reading.",
+	"author": "Zhangkuns (fork of Xianpi Duan’s ZotFlow)",
+	"authorUrl": "https://github.com/Zhangkuns/ZotFeishuflow",
 	"fundingUrl": "https://buymeacoffee.com/duanxianpi",
 	"isDesktopOnly": false
 }
