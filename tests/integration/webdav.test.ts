@@ -438,11 +438,6 @@ describe("getContentLength", () => {
     });
 
     it("throws on a non-success status rather than reporting null", async () => {
-        // Deliberate, and safe because the only caller —
-        // `AttachmentService.enforceMobileDownloadLimit` — catches it and falls
-        // back to the Zotero enclosure size. Returning null here would be
-        // indistinguishable from "server did not say", which has a different
-        // fallback.
         response = { ...response, ok: false, status: 404, statusText: "gone" };
 
         await expect(service.getContentLength("a.zip")).rejects.toThrow(/404/);

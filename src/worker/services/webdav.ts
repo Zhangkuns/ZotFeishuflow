@@ -483,10 +483,6 @@ export class WebDavService {
     /**
      * Fetch the byte size of a remote WebDAV file via a HEAD request.
      *
-     * Used on mobile (Android) to decide whether a payload is small enough to
-     * download safely — Obsidian Android's `requestUrl` loads the whole body
-     * into memory and can OOM/crash on large files.
-     *
      * @param remotePath Relative path to the file on the WebDAV server.
      * @returns The Content-Length in bytes, or `null` if the server did not
      *          report it.

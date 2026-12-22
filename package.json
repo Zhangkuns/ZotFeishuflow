@@ -1,6 +1,6 @@
 {
     "name": "obsidian-zotfeishuflow",
-    "version": "1.7.5",
+    "version": "1.7.6",
     "description": "Keep your research in flow!",
     "main": "main.js",
     "type": "module",

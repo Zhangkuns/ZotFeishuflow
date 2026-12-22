@@ -13,7 +13,7 @@
  *
  * Scope note: this covers local Zotero storage, the cache decision, the
  * download lock, the MD5 integrity/repair rules, the LRU and which file of a
- * WebDAV storage ZIP is served. The Android size guard is not covered yet.
+ * WebDAV storage ZIP is served.
  */
 import { zipSync } from "fflate";
 import SparkMD5 from "spark-md5";
@@ -980,6 +980,34 @@ describe("updateSettings", () => {
 });
 
 describe("offline attachment downloads", () => {
+    it("saves WebDAV attachments larger than 20 MiB for offline use on Android", async () => {
+        h = await createAttachmentHarness({
+            isAndroid: true,
+            isDesktop: false,
+            settings: { attachmentDownloadMode: "atSync", useWebDav: true },
+        });
+        const item = await h.seedAttachment("ATTACH01");
+        const fileBytes = bytesOfSize(21 * 1024 * 1024);
+        h.webdav.payload = zipSync(
+            { [item.raw.data.filename]: new Uint8Array(fileBytes) },
+            { level: 0 },
+        ).slice().buffer;
+        h.webdav.contentLength = h.webdav.payload.byteLength;
+
+        const result = await h.service.downloadOfflineAttachments(
+            [USER_ID],
+            new AbortController().signal,
+            vi.fn(),
+        );
+
+        expect(result).toEqual({ attachmentsReady: 1, attachmentsFailed: 0 });
+        expect(h.webdav.downloads).toEqual(["ATTACH01.zip"]);
+        expect(await h.getCached("ATTACH01")).toMatchObject({
+            offline: true,
+            size: fileBytes.byteLength,
+        });
+    });
+
     it("leaves attachments on demand by default", async () => {
         await h.seedAttachment("ATTACH01");
         const signal = new AbortController().signal;
