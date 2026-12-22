@@ -40,11 +40,11 @@ function setup() {
         controller,
         start,
         needsPull,
-        setAvailable(value: boolean) {
+        setAvailable: (value: boolean) => {
             available = value;
             controller.availabilityChanged();
         },
-        setBusy(value: boolean) {
+        setBusy: (value: boolean) => {
             busy = value;
         },
     };

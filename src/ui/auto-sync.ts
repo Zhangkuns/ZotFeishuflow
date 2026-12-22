@@ -179,11 +179,12 @@ export class AutoSync {
                 subscriptions?: { apiKey?: string }[];
             };
             try {
-                message = JSON.parse(data);
+                const parsed: unknown = JSON.parse(data);
+                if (!parsed || typeof parsed !== "object") return;
+                message = parsed;
             } catch {
                 return;
             }
-            if (!message || typeof message !== "object") return;
             if (message.event === "connected") {
                 socket.send(
                     JSON.stringify({
