@@ -36,7 +36,7 @@ export class UpdateSection {
         };
     }
 
-    private async check(): Promise<void> {
+    async check(): Promise<void> {
         if (this.busy) return;
         if (this.installed) {
             new Notice("Restart Obsidian to load the installed update.");

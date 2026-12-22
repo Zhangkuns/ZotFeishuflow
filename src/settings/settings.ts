@@ -93,6 +93,10 @@ export class ZotFlowSettingTab extends PluginSettingTab {
         this.update();
     }
 
+    checkForUpdates(): Promise<void> {
+        return this.updateSection.check();
+    }
+
     private isSettingKey(key: string): key is SettingKey {
         return Object.prototype.hasOwnProperty.call(DEFAULT_SETTINGS, key);
     }

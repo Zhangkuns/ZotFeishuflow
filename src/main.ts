@@ -503,6 +503,14 @@ export default class ZotFlow extends Plugin {
 
         this.zotFlowSettingTab = new ZotFlowSettingTab(this.app, this);
         this.addSettingTab(this.zotFlowSettingTab);
+
+        this.addCommand({
+            id: "check-for-updates",
+            name: "Check for updates",
+            callback: () => {
+                void this.zotFlowSettingTab?.checkForUpdates();
+            },
+        });
         finishStage("Register settings tab");
 
         // An edit that reached a note deleted in Zotero: offer its text.
