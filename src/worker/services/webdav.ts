@@ -317,6 +317,85 @@ export class WebDavService {
         );
     }
 
+    private async downloadAndroidFile(
+      url: string,
+      credentials: WebDavCredentials,
+    ): Promise<ArrayBuffer | undefined> {
+      // Android's requestUrl Base64-encodes each response in the Java heap.
+      const chunkBytes = 4 * 1024 * 1024;
+      const headers = { "Accept-Encoding": "identity" };
+      const metadata = await this.authSession.request(
+        url,
+        { method: "HEAD", headers },
+        credentials,
+      );
+      const rawSize = metadata.headers.get("content-length");
+      const size = rawSize && /^\d+$/.test(rawSize) ? Number(rawSize) : NaN;
+      if (!metadata.ok || !Number.isSafeInteger(size)) {
+        throw new ZotFlowError(
+          ZotFlowErrorCode.NETWORK_ERROR,
+          "WebDavService",
+          `Cannot verify WebDAV download size on Android (HEAD ${metadata.status}).`,
+        );
+      }
+      if (size <= chunkBytes) return undefined;
+      if (metadata.headers.get("accept-ranges")?.toLowerCase() !== "bytes") {
+        throw new ZotFlowError(
+          ZotFlowErrorCode.NETWORK_ERROR,
+          "WebDavService",
+          "This WebDAV server does not advertise byte ranges for large Android downloads.",
+        );
+      }
+
+      const etag = metadata.headers.get("etag");
+      const lastModified = metadata.headers.get("last-modified");
+      const conditions: Record<string, string> = {};
+      // If-Range is unsuitable here: a changed file would return the full body.
+      if (etag?.startsWith('"')) conditions["If-Match"] = etag;
+      else if (lastModified) conditions["If-Unmodified-Since"] = lastModified;
+
+      const payload = new Uint8Array(size);
+      for (let start = 0; start < size; start += chunkBytes) {
+        const end = Math.min(start + chunkBytes, size) - 1;
+        const response = await this.authSession.request(
+          url,
+          {
+            method: "GET",
+            headers: {
+              ...headers,
+              ...conditions,
+              Range: `bytes=${start}-${end}`,
+            },
+          },
+          credentials,
+        );
+        const encoding = response.headers.get("content-encoding");
+        if (
+          response.status !== 206 ||
+          response.headers.get("content-range") !==
+            `bytes ${start}-${end}/${size}` ||
+          (encoding && encoding !== "identity") ||
+          (etag && response.headers.get("etag") !== etag)
+        ) {
+          throw new ZotFlowError(
+            ZotFlowErrorCode.NETWORK_ERROR,
+            "WebDavService",
+            `Invalid WebDAV response for bytes ${start}-${end} (HTTP ${response.status}).`,
+          );
+        }
+        const chunk = await response.arrayBuffer();
+        if (chunk.byteLength !== end - start + 1) {
+          throw new ZotFlowError(
+            ZotFlowErrorCode.NETWORK_ERROR,
+            "WebDavService",
+            `Incomplete WebDAV response for bytes ${start}-${end}.`,
+          );
+        }
+        payload.set(new Uint8Array(chunk), start);
+      }
+      return payload.buffer;
+    }
+
     /**
      * Download a file from WebDAV.
      * @param remotePath Relative path to the file on the WebDAV server.
@@ -365,6 +444,11 @@ export class WebDavService {
         };
 
         try {
+        if (await this.parentHost.isAndroidApp()) {
+          const partial = await this.downloadAndroidFile(fullUrl, credentials);
+          if (partial) return partial;
+        }
+
             const req = { method: "GET" };
 
             this.parentHost.log(

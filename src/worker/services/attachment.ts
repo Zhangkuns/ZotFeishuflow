@@ -516,6 +516,8 @@ export class AttachmentService {
                             },
                         );
                     } catch (e) {
+                        // The API fallback uses an unbounded native response on Android.
+                        if (await this.parentHost.isAndroidApp()) throw e;
                         this.parentHost.log(
                             "error",
                             `WebDAV failed for ${item.key}, falling back to API.`,

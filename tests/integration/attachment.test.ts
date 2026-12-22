@@ -1008,6 +1008,26 @@ describe("offline attachment downloads", () => {
         });
     });
 
+    it("reports Android WebDAV failures without falling back to an unbounded API download", async () => {
+        h = await createAttachmentHarness({
+            isAndroid: true,
+            isDesktop: false,
+            settings: { attachmentDownloadMode: "atSync", useWebDav: true },
+        });
+        await h.seedAttachment("ATTACH01");
+        h.webdav.fails = true;
+
+        const result = await h.service.downloadOfflineAttachments(
+            [USER_ID],
+            new AbortController().signal,
+            vi.fn(),
+        );
+
+        expect(result).toEqual({ attachmentsReady: 0, attachmentsFailed: 1 });
+        expect(h.fetches).toEqual([]);
+        expect(await h.getCached("ATTACH01")).toBeUndefined();
+    });
+
     it("leaves attachments on demand by default", async () => {
         await h.seedAttachment("ATTACH01");
         const signal = new AbortController().signal;

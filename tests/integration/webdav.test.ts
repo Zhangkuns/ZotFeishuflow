@@ -46,6 +46,7 @@ interface MockResponse {
     body: ArrayBuffer;
     contentLength: string | null;
     wwwAuthenticate: string | null;
+    headers?: Record<string, string>;
 }
 
 let response: MockResponse;
@@ -119,7 +120,7 @@ beforeEach(() => {
                         case "www-authenticate":
                             return currentResponse.wwwAuthenticate;
                         default:
-                            return null;
+                            return currentResponse.headers?.[name.toLowerCase()] ?? null;
                     }
                 },
             },
@@ -207,6 +208,86 @@ describe("URL construction", () => {
 /* ================================================================ */
 
 describe("downloadFile", () => {
+    describe("Android downloads", () => {
+      const chunkBytes = 4 * 1024 * 1024;
+      const size = 2 * chunkBytes + 3;
+      const etag = '"fixture-version"';
+
+      beforeEach(() => {
+        host = createFakeParentHost({ isAndroid: true });
+        configure();
+        responseQueue.push(
+          mockResponse(200, {
+            contentLength: String(size),
+            headers: { "accept-ranges": "bytes", etag },
+          }),
+        );
+      });
+
+      it("reassembles consecutive byte ranges using the same entity tag", async () => {
+        for (let start = 0; start < size; start += chunkBytes) {
+          const end = Math.min(start + chunkBytes, size) - 1;
+          responseQueue.push(
+            mockResponse(206, {
+              body: new Uint8Array(end - start + 1).fill(start / chunkBytes + 1)
+                .buffer,
+              headers: { "content-range": `bytes ${start}-${end}/${size}`, etag },
+            }),
+          );
+        }
+
+        const bytes = new Uint8Array(await service.downloadFile("a.zip"));
+        expect(bytes.byteLength).toBe(size);
+        expect([
+          bytes[0],
+          bytes[chunkBytes - 1],
+          bytes[chunkBytes],
+          bytes[size - 1],
+        ]).toEqual([1, 1, 2, 3]);
+        expect(calls.map(({ method }) => method)).toEqual([
+          "HEAD",
+          "GET",
+          "GET",
+          "GET",
+        ]);
+        expect(calls.slice(1).map(({ headers }) => headers.Range)).toEqual([
+          `bytes=0-${chunkBytes - 1}`,
+          `bytes=${chunkBytes}-${2 * chunkBytes - 1}`,
+          `bytes=${2 * chunkBytes}-${size - 1}`,
+        ]);
+        for (const call of calls.slice(1))
+          expect(call.headers["If-Match"]).toBe(etag);
+      });
+
+      it("stops after HEAD if the server does not advertise ranges", async () => {
+        responseQueue[0] = mockResponse(200, { contentLength: String(size) });
+
+        await expect(service.downloadFile("a.zip")).rejects.toThrow(
+          /does not advertise byte ranges/,
+        );
+        expect(calls.map(({ method }) => method)).toEqual(["HEAD"]);
+      });
+
+      it.each([200, 412, 206])(
+        "rejects an invalid range response with status %s",
+        async (status) => {
+          responseQueue.push(
+            mockResponse(status, {
+              headers: {
+                "content-range": `bytes 0-${chunkBytes - 1}/${size}`,
+                etag,
+              },
+            }),
+          );
+
+          await expect(service.downloadFile("a.zip")).rejects.toThrow(
+            /WebDAV response for bytes/,
+          );
+          expect(calls.map(({ method }) => method)).toEqual(["HEAD", "GET"]);
+        },
+      );
+    });
+
     it("returns the body on success", async () => {
         response.body = new Uint8Array([7, 8, 9]).buffer;
 
