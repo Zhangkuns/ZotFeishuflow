@@ -47,7 +47,7 @@ export class NotificationService {
                 colorVar = "var(--text-warning)";
                 break;
             case "error":
-                duration = 0;
+                duration = 5000;
                 iconId = "alert-octagon";
                 colorVar = "var(--text-error)";
                 break;

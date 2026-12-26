@@ -252,7 +252,12 @@ export class TaskManager {
 
             const result = task.takeResult();
             if (!result) {
-                throw new Error(`Download failed for ${attachmentItem.key}`);
+                const detail = task.getInfo().error;
+                throw new Error(
+                    detail
+                        ? `Download failed for ${attachmentItem.key}: ${detail}`
+                        : `Download failed for ${attachmentItem.key}`,
+                );
             }
             this.parentHost.log(
                 "debug",

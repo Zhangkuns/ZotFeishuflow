@@ -628,12 +628,29 @@ export class ZoteroReaderView extends ItemView {
             );
             container.empty();
             const errorMessage = container.createDiv({
-                cls: "error-message",
+                cls: "error-message zotflow-reader-error",
             });
             errorMessage.createDiv().setText("Failed to load Zotero Reader");
             errorMessage
-                .createDiv()
+                .createDiv({ cls: "zotflow-reader-error-details" })
                 .setText("Error details: " + describeError(e));
+            const retryBtn = errorMessage.createEl("button", {
+                text: "Retry",
+                cls: "mod-cta zotflow-reader-retry-btn",
+            });
+            retryBtn.addEventListener("click", () => {
+                retryBtn.disabled = true;
+                retryBtn.setText("Retrying...");
+                ff(
+                    (async () => {
+                        await this.teardownReader();
+                        if (!this.closing) {
+                            await this.loadDocument();
+                        }
+                    })(),
+                    "Failed to retry loading document",
+                );
+            });
         }
     }
 
