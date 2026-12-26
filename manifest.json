@@ -1,7 +1,7 @@
 {
 	"id": "zotfeishuflow",
 	"name": "ZotFeishuflow",
-	"version": "1.7.8",
+	"version": "1.7.9",
 	"minAppVersion": "1.13.4",
 	"description": "Read Zotero PDF, EPUB, and HTML attachments, sync annotations with Zotero, and download attachments for offline reading.",
 	"author": "Zhangkuns (fork of Xianpi Duan’s ZotFlow)",
